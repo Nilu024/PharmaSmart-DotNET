@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+/* Change the brand colours here for another project */
+@theme {
+  --font-sans: "Figtree", system-ui, sans-serif;
+  --color-brand: #0b6e4f;
+  --color-brand-dark: #084c37;
+  --color-surface: #f3f7f6;
+  --color-ink: #14241f;
+}
+
+body { @apply bg-surface text-ink font-sans; }
+
+@layer components {
+  .input { @apply mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 outline-none focus:border-brand focus:ring-2 focus:ring-brand/30; }
+  .btn { @apply w-full rounded-md bg-brand px-4 py-2 font-medium text-white hover:bg-brand-dark disabled:opacity-60; }
+}

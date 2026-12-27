@@ -1,0 +1,27 @@
+# .NET
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets
+appsettings.Development.json
+.env
+.env.*
+!.env.example
+
+# React
+node_modules/
+dist/
+*.log
+
+# Editor and OS
+.idea/
+.DS_Store
+Thumbs.db
