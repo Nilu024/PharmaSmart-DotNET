@@ -18,6 +18,9 @@ const emptyMedicine = {
     unitPrice: '',
     requiresPrescription: false,
     description: '',
+    hsnCode: '',
+    gstRate: '0',
+    packSize: '1',
     ingredients: [],
     units: []
 }
@@ -133,6 +136,9 @@ export default function MedicineManagement() {
             unitPrice: String(medicine.unitPrice),
             requiresPrescription: medicine.requiresPrescription,
             description: medicine.description ?? '',
+            hsnCode: medicine.hsnCode ?? '',
+            gstRate: String(medicine.gstRate ?? 0),
+            packSize: String(medicine.packSize ?? 1),
             ingredients: medicine.ingredients.map((item) => ({
                 activeIngredientId: String(item.activeIngredientId),
                 strength: String(item.strength),
@@ -252,6 +258,10 @@ export default function MedicineManagement() {
             setError('Add at least one medicine unit and mark exactly one as the base unit.')
             return
         }
+        if (Number(form.units.find((unit) => unit.isBaseUnit)?.conversionFactor) !== 1) {
+            setError('The base selling unit must have a conversion factor of exactly 1.')
+            return
+        }
         if (form.units.some((unit) => !unit.medicineUnitId || Number(unit.conversionFactor) <= 0 || Number(unit.price) < 0.01)) {
             setError('Each medicine unit needs a unit, positive conversion factor, and price.')
             return
@@ -285,6 +295,9 @@ export default function MedicineManagement() {
             unitPrice,
             requiresPrescription: form.requiresPrescription,
             description: form.description.trim() || null,
+            hsnCode: form.hsnCode.trim() || null,
+            gstRate: Number(form.gstRate),
+            packSize: Number(form.packSize),
             ingredients: form.ingredients.map((item) => ({
                 activeIngredientId: Number(item.activeIngredientId),
                 strength: Number(item.strength),
@@ -369,7 +382,7 @@ export default function MedicineManagement() {
                                 <label className="block text-sm font-medium">Brand name<span className="text-red-600">*</span><input className="input" required maxLength={150} value={form.brandName} onChange={(event) => setForm((current) => ({ ...current, brandName: event.target.value }))} /></label>
                                 <label className="block text-sm font-medium">Category <span className="text-red-600">*</span><select className="input" required value={form.categoryId} onChange={(event) => setForm((current) => ({ ...current, categoryId: event.target.value }))}><option value="">Select category</option>{catalog.categories.filter((item) => item.isActive || item.id === Number(form.categoryId)).map((item) => <option key={item.id} value={item.id}>{item.name}{item.isActive ? '' : ' (inactive)'}</option>)}</select></label>
                                 <label className="block text-sm font-medium">Manufacturer<span className="text-red-600">*</span><select className="input" required value={form.manufacturerId} onChange={(event) => setForm((current) => ({ ...current, manufacturerId: event.target.value }))}><option value="">Select manufacturer</option>{catalog.manufacturers.filter((item) => item.isActive || item.id === Number(form.manufacturerId)).map((item) => <option key={item.id} value={item.id}>{item.name}{item.isActive ? '' : ' (inactive)'}</option>)}</select></label>
-                                <label className="block text-sm font-medium">Active schedule<span className="text-red-600">*</span><select className="input" required value={form.schedule} onChange={(event) => setForm((current) => ({ ...current, schedule: event.target.value }))}><option value="OTC">OTC</option><option value="H">H</option><option value="H1">H1</option></select></label>
+                                <label className="block text-sm font-medium">Prescription category<span className="text-red-600">*</span><select className="input" required value={form.schedule} onChange={(event) => setForm((current) => ({ ...current, schedule: event.target.value }))}><option value="OTC">OTC</option><option value="H">H</option><option value="H1">H1</option><option value="X">X</option></select></label>
                                 {/* <label className="block text-sm font-medium">Strength <span className="text-red-600">*</span><input className="input" required maxLength={100} placeholder="e.g. 500 mg" value={form.strength} onChange={(event) => setForm((current) => ({ ...current, strength: event.target.value }))} /></label> */}
                                 <label className="block text-sm font-medium">Strength <span className="text-red-600">*</span><input className="input" required maxLength={100} placeholder="e.g. 500 mg" value={form.strength} onChange={(event) => setForm((current) => ({ ...current, strength: event.target.value }))} /></label>
                                 <label className="block text-sm font-medium">Dosage form <span className="text-red-600">*</span><select className="input" required value={form.dosageForm} onChange={(event) => setForm((current) => ({ ...current, dosageForm: event.target.value, customDosageForm: event.target.value === 'Other' ? current.customDosageForm : '' }))}><option value="">Select dosage form</option>{dosageForms.map((dosageForm) => <option key={dosageForm} value={dosageForm}>{dosageForm}</option>)}<option value="Other">Other</option></select>{form.dosageForm === 'Other' && <input className="input" required minLength={1} maxLength={80} placeholder="Enter dosage form" value={form.customDosageForm} onChange={(event) => setForm((current) => ({ ...current, customDosageForm: event.target.value }))} />}</label>
@@ -377,6 +390,9 @@ export default function MedicineManagement() {
                                 {/* <label className="block text-sm font-medium">Product code<input className="input" maxLength={80} value={form.productCode} onChange={(event) => setForm((current) => ({ ...current, productCode: event.target.value }))} /></label> */}
                                 <label className="block text-sm font-medium">Reorder level<span className="text-red-600">*</span><input className="input" required type="number" min="0" max="100000000" step="0.001" value={form.reorderLevel} onChange={(event) => setForm((current) => ({ ...current, reorderLevel: event.target.value }))} /></label>
                                 <label className="block text-sm font-medium">Base unit price (INR) <span className="text-red-600">*</span><input className="input"  type="number" min="0.01" max="100000000" step="0.01" required value={form.unitPrice} onChange={(event) => setForm((current) => ({ ...current, unitPrice: event.target.value, units: current.units.map((unit) => unit.isBaseUnit ? { ...unit, price: event.target.value } : unit) }))} /></label>
+                                <label className="block text-sm font-medium">GST rate (%)<input className="input" type="number" min="0" max="100" step="0.01" value={form.gstRate} onChange={(event) => setForm((current) => ({ ...current, gstRate: event.target.value }))} /></label>
+                                <label className="block text-sm font-medium">HSN code<input className="input" maxLength="20" value={form.hsnCode} onChange={(event) => setForm((current) => ({ ...current, hsnCode: event.target.value }))} /></label>
+                                <label className="block text-sm font-medium">Units per pack<input className="input" type="number" min="1" max="100000" step="1" value={form.packSize} onChange={(event) => setForm((current) => ({ ...current, packSize: event.target.value }))} /></label>
                             </div>
 
                             <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={form.requiresPrescription} onChange={(event) => setForm((current) => ({ ...current, requiresPrescription: event.target.checked }))} />Prescription required</label>
@@ -407,7 +423,7 @@ export default function MedicineManagement() {
                                         <label className="mb-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={item.isSellable} onChange={(event) => updateMapping('units', index, 'isSellable', event.target.checked)} />Sellable</label>
                                         <button type="button" className="mb-2 text-sm font-medium text-red-700 hover:underline" onClick={() => removeUnit(index)}>Remove</button>
                                     </div>
-                                ))}category name
+                                ))}
                             </div>
 
                             <button type="submit" className="btn sm:w-auto" disabled={saving}>{saving ? 'Saving…' : editingId ? 'Save changes' : 'Add medicine'}</button>

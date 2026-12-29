@@ -2,7 +2,7 @@ namespace PharmaSmart.Api.Models;
 
 public class Manufacturer
 {
-    public int Id { get; set; }
+    public long Id { get; set; }
     public required string Name { get; set; }
     public string? ContactPerson { get; set; }
     public string? Phone { get; set; }

@@ -1,158 +1,176 @@
 using System.Text;
+using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using PharmaSmart.Api.Data;
-using PharmaSmart.Api.Services;
-using Microsoft.AspNetCore.Identity;
 using PharmaSmart.Api.Models;
+using PharmaSmart.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+var connectionString = config.GetConnectionString("Default");
+if (string.IsNullOrWhiteSpace(connectionString) || connectionString.Contains("CHANGE_ME", StringComparison.Ordinal))
+    throw new InvalidOperationException(
+        "Set ConnectionStrings__Default to a valid MySQL connection string (for example, in Git Bash: export ConnectionStrings__Default='Server=localhost;Port=3306;Database=pharmasmart;User=<user>;Password=<password>;').");
 
 var key = config["Jwt:Key"];
 if (string.IsNullOrEmpty(key) || Encoding.UTF8.GetByteCount(key) < 32)
     throw new InvalidOperationException("Set Jwt:Key to at least 32 characters (env var Jwt__Key).");
 
 builder.Services.AddControllers();
-builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlite(config.GetConnectionString("Default")));
+builder.Services.AddDbContext<AppDbContext>(options => options.UseMySQL(connectionString));
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddHostedService<ExpiryMonitorService>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
+    .AddJwtBearer(options =>
     {
-        ValidIssuer = config["Jwt:Issuer"],
-        ValidAudience = config["Jwt:Audience"],
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)),
-        ValidateIssuerSigningKey = true,
-        ClockSkew = TimeSpan.FromMinutes(1)
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = config["Jwt:Issuer"],
+            ValidAudience = config["Jwt:Audience"],
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)),
+            ValidateIssuerSigningKey = true,
+            ClockSkew = TimeSpan.FromMinutes(1)
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var idText = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                if (!long.TryParse(idText, out var userId))
+                {
+                    context.Fail("The token does not contain a valid user id.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                var currentUser = await db.Users.AsNoTracking()
+                    .SingleOrDefaultAsync(user => user.Id == userId, context.HttpContext.RequestAborted);
+                if (currentUser is null || currentUser.Status != "Active")
+                {
+                    context.Fail("The account is inactive or no longer exists.");
+                    return;
+                }
+
+                if (context.Principal?.Identity is ClaimsIdentity identity)
+                {
+                    foreach (var claim in identity.FindAll(ClaimTypes.Role).ToList())
+                        identity.RemoveClaim(claim);
+                    identity.AddClaim(new Claim(ClaimTypes.Role, currentUser.Role));
+                }
+            }
+        };
     });
 builder.Services.AddAuthorization();
 
-// Slows down password guessing: 10 auth requests per minute per IP
-builder.Services.AddRateLimiter(o =>
+builder.Services.AddRateLimiter(options =>
 {
-    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    o.AddPolicy("auth", ctx => RateLimitPartition.GetFixedWindowLimiter(
-        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
 });
 
 var app = builder.Build();
 
-// EnsureCreated does not add tables or columns to an existing SQLite database.
+Console.WriteLine("==================================");
+Console.WriteLine($"Environment: {app.Environment.EnvironmentName}");
+Console.WriteLine($"Is Development: {app.Environment.IsDevelopment()}");
+Console.WriteLine("==================================");
+
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.EnsureCreated();
     db.Database.ExecuteSqlRaw("""
-        CREATE TABLE IF NOT EXISTS "Medicines" (
-            "Id" INTEGER NOT NULL CONSTRAINT "PK_Medicines" PRIMARY KEY AUTOINCREMENT,
-            "Name" TEXT NOT NULL,
-            "GenericName" TEXT NULL,
-            "Category" TEXT NULL,
-            "BrandName" TEXT NULL,
-            "Manufacturer" TEXT NULL,
-            "CategoryId" INTEGER NOT NULL DEFAULT 1,
-            "ManufacturerId" INTEGER NULL,
-            "Strength" TEXT NOT NULL DEFAULT '',
-            "DosageForm" TEXT NOT NULL DEFAULT '',
-            "Schedule" TEXT NOT NULL DEFAULT 'OTC',
-            "Barcode" TEXT NULL,
-            "ProductCode" TEXT NULL,
-            "ReorderLevel" TEXT NOT NULL DEFAULT '0',
-            "UnitPrice" TEXT NOT NULL DEFAULT '0',
-            "RequiresPrescription" INTEGER NOT NULL DEFAULT 0,
-            "Description" TEXT NULL,
-            "CreatedAt" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            "UpdatedAt" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS "MedicineCategories" (
-            "Id" INTEGER NOT NULL CONSTRAINT "PK_MedicineCategories" PRIMARY KEY AUTOINCREMENT,
-            "Name" TEXT NOT NULL,
-            "Description" TEXT NULL,
-            "IsActive" INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS "Manufacturers" (
-            "Id" INTEGER NOT NULL CONSTRAINT "PK_Manufacturers" PRIMARY KEY AUTOINCREMENT,
-            "Name" TEXT NOT NULL,
-            "ContactPerson" TEXT NULL,
-            "Phone" TEXT NULL,
-            "Email" TEXT NULL,
-            "Address" TEXT NULL,
-            "IsActive" INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS "ActiveIngredients" (
-            "Id" INTEGER NOT NULL CONSTRAINT "PK_ActiveIngredients" PRIMARY KEY AUTOINCREMENT,
-            "Name" TEXT NOT NULL,
-            "Description" TEXT NULL
-        );
-        CREATE TABLE IF NOT EXISTS "MedicineUnits" (
-            "Id" INTEGER NOT NULL CONSTRAINT "PK_MedicineUnits" PRIMARY KEY AUTOINCREMENT,
-            "Name" TEXT NOT NULL,
-            "Abbreviation" TEXT NULL,
-            "Description" TEXT NULL,
-            "IsActive" INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS "MedicineIngredients" (
-            "MedicineId" INTEGER NOT NULL,
-            "ActiveIngredientId" INTEGER NOT NULL,
-            "Strength" TEXT NOT NULL,
-            "StrengthUnit" TEXT NOT NULL,
-            CONSTRAINT "PK_MedicineIngredients" PRIMARY KEY ("MedicineId", "ActiveIngredientId"),
-            CONSTRAINT "FK_MedicineIngredients_Medicines_MedicineId" FOREIGN KEY ("MedicineId") REFERENCES "Medicines" ("Id") ON DELETE CASCADE,
-            CONSTRAINT "FK_MedicineIngredients_ActiveIngredients_ActiveIngredientId" FOREIGN KEY ("ActiveIngredientId") REFERENCES "ActiveIngredients" ("Id") ON DELETE RESTRICT
-        );
-        CREATE TABLE IF NOT EXISTS "MedicineUnitMappings" (
-            "MedicineId" INTEGER NOT NULL,
-            "MedicineUnitId" INTEGER NOT NULL,
-            "ConversionFactor" TEXT NOT NULL,
-            "Price" TEXT NOT NULL,
-            "IsBaseUnit" INTEGER NOT NULL,
-            "IsSellable" INTEGER NOT NULL,
-            CONSTRAINT "PK_MedicineUnitMappings" PRIMARY KEY ("MedicineId", "MedicineUnitId"),
-            CONSTRAINT "FK_MedicineUnitMappings_Medicines_MedicineId" FOREIGN KEY ("MedicineId") REFERENCES "Medicines" ("Id") ON DELETE CASCADE,
-            CONSTRAINT "FK_MedicineUnitMappings_MedicineUnits_MedicineUnitId" FOREIGN KEY ("MedicineUnitId") REFERENCES "MedicineUnits" ("Id") ON DELETE RESTRICT
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS "IX_MedicineCategories_Name" ON "MedicineCategories" ("Name");
-        CREATE UNIQUE INDEX IF NOT EXISTS "IX_Manufacturers_Name" ON "Manufacturers" ("Name");
-        CREATE UNIQUE INDEX IF NOT EXISTS "IX_ActiveIngredients_Name" ON "ActiveIngredients" ("Name");
-        CREATE UNIQUE INDEX IF NOT EXISTS "IX_MedicineUnits_Name" ON "MedicineUnits" ("Name");
+        CREATE TABLE IF NOT EXISTS `unit_catalog` (
+            `id` bigint NOT NULL AUTO_INCREMENT,
+            `name` varchar(255) NOT NULL,
+            `abbreviation` varchar(255) NULL,
+            `description` varchar(255) NULL,
+            `is_active` tinyint(1) NOT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `IX_unit_catalog_name` (`name`)
+        ) ENGINE=InnoDB;
         """);
 
-    EnsureColumn(db, "CategoryId");
-    EnsureColumn(db, "ManufacturerId");
-    EnsureColumn(db, "Schedule");
-    EnsureColumn(db, "Barcode");
-    EnsureColumn(db, "ProductCode");
-    EnsureColumn(db, "ReorderLevel");
-
-    db.Database.ExecuteSqlRaw("""
-        INSERT OR IGNORE INTO "MedicineCategories" ("Name", "Description", "IsActive")
-        VALUES ('Uncategorized', NULL, 1);
-        INSERT OR IGNORE INTO "MedicineCategories" ("Name", "Description", "IsActive")
-        SELECT TRIM("Category"), NULL, 1 FROM "Medicines"
-        WHERE "Category" IS NOT NULL AND TRIM("Category") <> '';
-        INSERT OR IGNORE INTO "Manufacturers" ("Name", "ContactPerson", "Phone", "Email", "Address", "IsActive")
-        SELECT TRIM("Manufacturer"), NULL, NULL, NULL, NULL, 1 FROM "Medicines"
-        WHERE "Manufacturer" IS NOT NULL AND TRIM("Manufacturer") <> '';
-        UPDATE "Medicines" SET "CategoryId" = COALESCE(
-            (SELECT "Id" FROM "MedicineCategories" WHERE "Name" = TRIM("Medicines"."Category") LIMIT 1),
-            (SELECT "Id" FROM "MedicineCategories" WHERE "Name" = 'Uncategorized'));
-        UPDATE "Medicines" SET "ManufacturerId" =
-            (SELECT "Id" FROM "Manufacturers" WHERE "Name" = TRIM("Medicines"."Manufacturer") LIMIT 1)
-        WHERE "Manufacturer" IS NOT NULL AND TRIM("Manufacturer") <> '';
-        CREATE UNIQUE INDEX IF NOT EXISTS "IX_Medicines_Barcode" ON "Medicines" ("Barcode");
-        CREATE UNIQUE INDEX IF NOT EXISTS "IX_Medicines_ProductCode" ON "Medicines" ("ProductCode");
-        """);
-
-    if (app.Environment.IsDevelopment() && !db.Users.Any(u => u.Email == "admin@pharmasmart.local"))
+    foreach (var (name, description) in new[]
     {
-        var admin = new User { FullName = "Admin", Email = "admin@pharmasmart.local", Role = "Admin" };
-        admin.PasswordHash = new PasswordHasher<User>().HashPassword(admin, "Admin@12345");
-        db.Users.Add(admin);
+        ("Admin", "Pharmacy owner and application administrator"),
+        ("Pharmacist", "Dispensing and prescription verification"),
+        ("Cashier", "Sales and payment processing"),
+        ("Inventory Manager", "Purchasing and stock control")
+    })
+    {
+        if (!db.Roles.Any(role => role.RoleName == name))
+            db.Roles.Add(new Role { RoleName = name, Description = description });
+    }
+
+    if (!db.MedicineCategories.Any(category => category.Name == "Uncategorized"))
+        db.MedicineCategories.Add(new MedicineCategory { Name = "Uncategorized" });
+    if (!db.Manufacturers.Any(manufacturer => manufacturer.Name == "Unspecified"))
+        db.Manufacturers.Add(new Manufacturer { Name = "Unspecified", ContactPerson = "N/A", Phone = "0000000", Email = "noreply@example.invalid", Address = "Not specified" });
+    foreach (var (name, abbreviation) in new[] { ("Unit", "u"), ("Tablet", "tab"), ("Capsule", "cap"), ("Strip", "strip"), ("Box", "box"), ("Bottle", "btl"), ("Millilitre", "ml"), ("Gram", "g"), ("Vial", "vial"), ("Pack", "pack") })
+    {
+        if (!db.MedicineUnits.Any(unit => unit.Name == name))
+            db.MedicineUnits.Add(new MedicineUnit { Name = name, Abbreviation = abbreviation });
+    }
+
+    db.SaveChanges();
+
+    var bootstrapEmail = app.Environment.IsDevelopment()
+        ? "admin@pharmasmart.local"
+        : config["Bootstrap:AdminEmail"];
+    var bootstrapPassword = app.Environment.IsDevelopment()
+        ? "Admin@1234567"
+        : config["Bootstrap:AdminPassword"];
+    if (!db.Users.Any(user => user.Role == "Admin" && user.Status == "Active"))
+    {
+        if (string.IsNullOrWhiteSpace(bootstrapEmail) || string.IsNullOrWhiteSpace(bootstrapPassword)
+            || bootstrapPassword.Length < 12)
+            throw new InvalidOperationException(
+                $"No active administrator exists in the {app.Environment.EnvironmentName} environment. " +
+                "For local development set ASPNETCORE_ENVIRONMENT=Development; otherwise configure " +
+                "Bootstrap__AdminEmail and Bootstrap__AdminPassword (at least 12 characters).");
+
+        var admin = db.Users.SingleOrDefault(user => user.Email == bootstrapEmail.Trim().ToLowerInvariant())
+            ?? new User { FullName = "Admin", Email = bootstrapEmail.Trim().ToLowerInvariant() };
+        admin.Role = "Admin";
+        admin.Status = "Active";
+        admin.PasswordHash = new PasswordHasher<User>().HashPassword(admin, bootstrapPassword);
+        admin.UpdatedAt = DateTime.UtcNow;
+        if (admin.Id == 0)
+        {
+            admin.CreatedAt = DateTime.UtcNow;
+            db.Users.Add(admin);
+        }
         db.SaveChanges();
+        var adminRole = db.Roles.Single(role => role.RoleName == "Admin");
+        if (!db.UserRoles.Any(item => item.UserId == admin.Id && item.RoleId == adminRole.Id))
+            db.UserRoles.Add(new UserRole { UserId = admin.Id, RoleId = adminRole.Id });
+        db.SaveChanges();
+    }
+
+    foreach (var user in db.Users.ToList())
+    {
+        var role = db.Roles.SingleOrDefault(item => item.RoleName == user.Role)
+            ?? db.Roles.Single(item => item.RoleName == "Cashier");
+        user.Role = role.RoleName;
+        if (!db.UserRoles.Any(item => item.UserId == user.Id && item.RoleId == role.Id))
+            db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = role.Id });
+    }
+    db.SaveChanges();
+
+    if (app.Environment.IsDevelopment())
+    {
+        var adminId = db.Users.Where(user => user.Role == "Admin" && user.Status == "Active")
+            .Select(user => user.Id).First();
+        if (await DevelopmentDataSeeder.SeedIfMissingAsync(db, adminId))
+            app.Logger.LogInformation("Seeded development demo data: medicines, stock, purchases, sales, customers, and prescriptions.");
     }
 }
 
@@ -161,47 +179,3 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();
-
-static void EnsureColumn(AppDbContext db, string columnName)
-{
-    var alterStatement = columnName switch
-    {
-        "CategoryId" => "ALTER TABLE \"Medicines\" ADD COLUMN \"CategoryId\" INTEGER NOT NULL DEFAULT 1;",
-        "ManufacturerId" => "ALTER TABLE \"Medicines\" ADD COLUMN \"ManufacturerId\" INTEGER NULL;",
-        "Schedule" => "ALTER TABLE \"Medicines\" ADD COLUMN \"Schedule\" TEXT NOT NULL DEFAULT 'OTC';",
-        "Barcode" => "ALTER TABLE \"Medicines\" ADD COLUMN \"Barcode\" TEXT NULL;",
-        "ProductCode" => "ALTER TABLE \"Medicines\" ADD COLUMN \"ProductCode\" TEXT NULL;",
-        "ReorderLevel" => "ALTER TABLE \"Medicines\" ADD COLUMN \"ReorderLevel\" TEXT NOT NULL DEFAULT '0';",
-        _ => throw new ArgumentOutOfRangeException(nameof(columnName))
-    };
-    var connection = db.Database.GetDbConnection();
-    var wasOpen = connection.State == System.Data.ConnectionState.Open;
-    if (!wasOpen)
-        connection.Open();
-
-    try
-    {
-        var exists = false;
-        using (var command = connection.CreateCommand())
-        {
-            command.CommandText = "PRAGMA table_info(\"Medicines\");";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
-                {
-                    exists = true;
-                    break;
-                }
-            }
-        }
-
-        if (!exists)
-            db.Database.ExecuteSqlRaw(alterStatement);
-    }
-    finally
-    {
-        if (!wasOpen)
-            connection.Close();
-    }
-}

@@ -25,6 +25,7 @@ const catalogs = {
     title: 'Active ingredients',
     fields: [
       { name: 'name', label: 'Ingredient / salt name', required: true, minLength: 2, maxLength: 150 },
+      { name: 'standardName', label: 'Standardized name', maxLength: 150 },
       { name: 'description', label: 'Description', type: 'textarea', maxLength: 500 }
     ]
   },
@@ -202,7 +203,7 @@ export default function MedicineCatalogPanel({ resource }) {
               {items.map((item) => (
                 <tr key={item.id}>
                   <td className="px-4 py-3 font-medium">{item.name}</td>
-                  <td className="px-4 py-3 text-slate-600">{item.abbreviation || item.contactPerson || item.email || item.description || item.phone || '—'}</td>
+                  <td className="px-4 py-3 text-slate-600">{item.abbreviation || item.contactPerson || item.email || item.standardName || item.description || item.phone || '—'}</td>
                   <td className="px-4 py-3">{item.isActive === undefined ? '—' : item.isActive ? 'Active' : 'Inactive'}</td>
                   <td className="px-4 py-3"><div className="flex gap-3">
                     <button type="button" className="font-medium text-brand hover:underline" onClick={() => edit(item)}>Edit</button>

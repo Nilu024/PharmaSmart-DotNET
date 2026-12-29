@@ -13,11 +13,11 @@ public class MedicineRequest : IValidatableObject
     [Required, StringLength(150)]
     public string BrandName { get; set; } = string.Empty;
 
-    [Range(1, int.MaxValue)]
-    public int CategoryId { get; set; }
+    [Range(1, long.MaxValue)]
+    public long CategoryId { get; set; }
 
-    [Range(1, int.MaxValue)]
-    public int ManufacturerId { get; set; }
+    [Range(1, long.MaxValue)]
+    public long ManufacturerId { get; set; }
 
     [Required, StringLength(100)]
     public string Strength { get; set; } = string.Empty;
@@ -25,7 +25,7 @@ public class MedicineRequest : IValidatableObject
     [Required, StringLength(80)]
     public string DosageForm { get; set; } = string.Empty;
 
-    [Required, RegularExpression("^(OTC|H|H1)$")]
+    [Required, RegularExpression("^(OTC|H|H1|X)$")]
     public string Schedule { get; set; } = "OTC";
 
     [Required, StringLength(80), RegularExpression("^[A-Za-z0-9-]{1,80}$")]
@@ -44,6 +44,15 @@ public class MedicineRequest : IValidatableObject
 
     [StringLength(1000)]
     public string? Description { get; set; }
+
+    [StringLength(20)]
+    public string? HsnCode { get; set; }
+
+    [Range(typeof(decimal), "0", "100")]
+    public decimal GstRate { get; set; }
+
+    [Range(1, 100000)]
+    public int PackSize { get; set; } = 1;
 
     private List<MedicineIngredientRequest> _ingredients = [];
     private List<MedicineUnitRequest> _units = [];
@@ -72,6 +81,8 @@ public class MedicineRequest : IValidatableObject
         else
         {
             var baseUnit = Units.Single(unit => unit.IsBaseUnit);
+            if (baseUnit.ConversionFactor != 1m)
+                yield return new ValidationResult("The base unit conversion factor must be 1.");
             if (baseUnit.Price != UnitPrice)
                 yield return new ValidationResult("The base unit price must match the medicine unit price.");
         }
@@ -96,8 +107,8 @@ public class MedicineRequest : IValidatableObject
 
 public class MedicineIngredientRequest
 {
-    [Range(1, int.MaxValue)]
-    public int ActiveIngredientId { get; set; }
+    [Range(1, long.MaxValue)]
+    public long ActiveIngredientId { get; set; }
 
     [Range(typeof(decimal), "0.001", "100000000")]
     public decimal Strength { get; set; }
@@ -108,8 +119,8 @@ public class MedicineIngredientRequest
 
 public class MedicineUnitRequest
 {
-    [Range(1, int.MaxValue)]
-    public int MedicineUnitId { get; set; }
+    [Range(1, long.MaxValue)]
+    public long MedicineUnitId { get; set; }
 
     [Range(typeof(decimal), "0.001", "100000000")]
     public decimal ConversionFactor { get; set; }
@@ -121,17 +132,17 @@ public class MedicineUnitRequest
     public bool IsSellable { get; set; } = true;
 }
 
-public record MedicineIngredientDto(int ActiveIngredientId, string Name, decimal Strength, string StrengthUnit);
-public record MedicineUnitDto(int MedicineUnitId, string Name, string? Abbreviation, decimal ConversionFactor, decimal Price, bool IsBaseUnit, bool IsSellable);
+public record MedicineIngredientDto(long ActiveIngredientId, string Name, decimal Strength, string StrengthUnit);
+public record MedicineUnitDto(long MedicineUnitId, string Name, string? Abbreviation, decimal ConversionFactor, decimal Price, bool IsBaseUnit, bool IsSellable);
 
 public record MedicineDto(
-    int Id,
+    long Id,
     string Name,
     string GenericName,
     string BrandName,
-    int CategoryId,
+    long CategoryId,
     string CategoryName,
-    int ManufacturerId,
+    long ManufacturerId,
     string ManufacturerName,
     string Strength,
     string DosageForm,
@@ -142,6 +153,10 @@ public record MedicineDto(
     decimal UnitPrice,
     bool RequiresPrescription,
     string? Description,
+    string? HsnCode,
+    decimal GstRate,
+    int PackSize,
+    string Status,
     IReadOnlyList<MedicineIngredientDto> Ingredients,
     IReadOnlyList<MedicineUnitDto> Units,
     DateTime CreatedAt,

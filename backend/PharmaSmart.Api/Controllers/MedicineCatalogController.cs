@@ -30,8 +30,8 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
         return CreatedAtAction(nameof(GetCategories), new MedicineCategoryDto(category.Id, category.Name, category.Description, category.IsActive));
     }
 
-    [HttpPut("categories/{id:int}")]
-    public async Task<ActionResult<MedicineCategoryDto>> UpdateCategory(int id, MedicineCategoryRequest request, CancellationToken cancellationToken)
+    [HttpPut("categories/{id:long}")]
+    public async Task<ActionResult<MedicineCategoryDto>> UpdateCategory(long id, MedicineCategoryRequest request, CancellationToken cancellationToken)
     {
         var category = await db.MedicineCategories.FindAsync([id], cancellationToken);
         if (category is null) return NotFound();
@@ -42,15 +42,12 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
         category.Name = name;
         category.Description = Normalize(request.Description);
         category.IsActive = request.IsActive!.Value;
-        var medicines = await db.Medicines.Where(medicine => medicine.CategoryId == id).ToListAsync(cancellationToken);
-        foreach (var medicine in medicines)
-            medicine.LegacyCategory = name;
         await db.SaveChangesAsync(cancellationToken);
         return Ok(new MedicineCategoryDto(category.Id, category.Name, category.Description, category.IsActive));
     }
 
-    [HttpDelete("categories/{id:int}")]
-    public async Task<IActionResult> DeleteCategory(int id, CancellationToken cancellationToken)
+    [HttpDelete("categories/{id:long}")]
+    public async Task<IActionResult> DeleteCategory(long id, CancellationToken cancellationToken)
     {
         var category = await db.MedicineCategories.FindAsync([id], cancellationToken);
         if (category is null) return NotFound();
@@ -81,8 +78,8 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
         return CreatedAtAction(nameof(GetManufacturers), new ManufacturerDto(manufacturer.Id, manufacturer.Name, manufacturer.ContactPerson, manufacturer.Phone, manufacturer.Email, manufacturer.Address, manufacturer.IsActive));
     }
 
-    [HttpPut("manufacturers/{id:int}")]
-    public async Task<ActionResult<ManufacturerDto>> UpdateManufacturer(int id, ManufacturerRequest request, CancellationToken cancellationToken)
+    [HttpPut("manufacturers/{id:long}")]
+    public async Task<ActionResult<ManufacturerDto>> UpdateManufacturer(long id, ManufacturerRequest request, CancellationToken cancellationToken)
     {
         var manufacturer = await db.Manufacturers.FindAsync([id], cancellationToken);
         if (manufacturer is null) return NotFound();
@@ -92,15 +89,12 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
 
         manufacturer.Name = name;
         ApplyManufacturer(manufacturer, request);
-        var medicines = await db.Medicines.Where(medicine => medicine.ManufacturerId == id).ToListAsync(cancellationToken);
-        foreach (var medicine in medicines)
-            medicine.LegacyManufacturer = name;
         await db.SaveChangesAsync(cancellationToken);
         return Ok(new ManufacturerDto(manufacturer.Id, manufacturer.Name, manufacturer.ContactPerson, manufacturer.Phone, manufacturer.Email, manufacturer.Address, manufacturer.IsActive));
     }
 
-    [HttpDelete("manufacturers/{id:int}")]
-    public async Task<IActionResult> DeleteManufacturer(int id, CancellationToken cancellationToken)
+    [HttpDelete("manufacturers/{id:long}")]
+    public async Task<IActionResult> DeleteManufacturer(long id, CancellationToken cancellationToken)
     {
         var manufacturer = await db.Manufacturers.FindAsync([id], cancellationToken);
         if (manufacturer is null) return NotFound();
@@ -114,7 +108,7 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
     [HttpGet("ingredients")]
     public async Task<ActionResult<IReadOnlyList<ActiveIngredientDto>>> GetIngredients(CancellationToken cancellationToken) =>
         Ok(await db.ActiveIngredients.AsNoTracking().OrderBy(item => item.Name)
-            .Select(item => new ActiveIngredientDto(item.Id, item.Name, item.Description))
+            .Select(item => new ActiveIngredientDto(item.Id, item.Name, item.StandardName, item.Description))
             .ToListAsync(cancellationToken));
 
     [HttpPost("ingredients")]
@@ -123,14 +117,19 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
         var name = request.Name.Trim();
         if (await db.ActiveIngredients.AnyAsync(item => item.Name.ToLower() == name.ToLower(), cancellationToken))
             return Conflict(new { message = "An active ingredient with this name already exists." });
-        var ingredient = new ActiveIngredient { Name = name, Description = Normalize(request.Description) };
+        var ingredient = new ActiveIngredient
+        {
+            Name = name,
+            StandardName = Normalize(request.StandardName),
+            Description = Normalize(request.Description)
+        };
         db.ActiveIngredients.Add(ingredient);
         await db.SaveChangesAsync(cancellationToken);
-        return CreatedAtAction(nameof(GetIngredients), new ActiveIngredientDto(ingredient.Id, ingredient.Name, ingredient.Description));
+        return CreatedAtAction(nameof(GetIngredients), new ActiveIngredientDto(ingredient.Id, ingredient.Name, ingredient.StandardName, ingredient.Description));
     }
 
-    [HttpPut("ingredients/{id:int}")]
-    public async Task<ActionResult<ActiveIngredientDto>> UpdateIngredient(int id, ActiveIngredientRequest request, CancellationToken cancellationToken)
+    [HttpPut("ingredients/{id:long}")]
+    public async Task<ActionResult<ActiveIngredientDto>> UpdateIngredient(long id, ActiveIngredientRequest request, CancellationToken cancellationToken)
     {
         var ingredient = await db.ActiveIngredients.FindAsync([id], cancellationToken);
         if (ingredient is null) return NotFound();
@@ -138,13 +137,14 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
         if (await db.ActiveIngredients.AnyAsync(item => item.Id != id && item.Name.ToLower() == name.ToLower(), cancellationToken))
             return Conflict(new { message = "An active ingredient with this name already exists." });
         ingredient.Name = name;
+        ingredient.StandardName = Normalize(request.StandardName);
         ingredient.Description = Normalize(request.Description);
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(new ActiveIngredientDto(ingredient.Id, ingredient.Name, ingredient.Description));
+        return Ok(new ActiveIngredientDto(ingredient.Id, ingredient.Name, ingredient.StandardName, ingredient.Description));
     }
 
-    [HttpDelete("ingredients/{id:int}")]
-    public async Task<IActionResult> DeleteIngredient(int id, CancellationToken cancellationToken)
+    [HttpDelete("ingredients/{id:long}")]
+    public async Task<IActionResult> DeleteIngredient(long id, CancellationToken cancellationToken)
     {
         var ingredient = await db.ActiveIngredients.FindAsync([id], cancellationToken);
         if (ingredient is null) return NotFound();
@@ -174,8 +174,8 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
         return CreatedAtAction(nameof(GetUnits), new MedicineUnitCatalogDto(unit.Id, unit.Name, unit.Abbreviation, unit.Description, unit.IsActive));
     }
 
-    [HttpPut("units/{id:int}")]
-    public async Task<ActionResult<MedicineUnitCatalogDto>> UpdateUnit(int id, MedicineUnitCatalogRequest request, CancellationToken cancellationToken)
+    [HttpPut("units/{id:long}")]
+    public async Task<ActionResult<MedicineUnitCatalogDto>> UpdateUnit(long id, MedicineUnitCatalogRequest request, CancellationToken cancellationToken)
     {
         var unit = await db.MedicineUnits.FindAsync([id], cancellationToken);
         if (unit is null) return NotFound();
@@ -188,8 +188,8 @@ public class MedicineCatalogController(AppDbContext db) : ControllerBase
         return Ok(new MedicineUnitCatalogDto(unit.Id, unit.Name, unit.Abbreviation, unit.Description, unit.IsActive));
     }
 
-    [HttpDelete("units/{id:int}")]
-    public async Task<IActionResult> DeleteUnit(int id, CancellationToken cancellationToken)
+    [HttpDelete("units/{id:long}")]
+    public async Task<IActionResult> DeleteUnit(long id, CancellationToken cancellationToken)
     {
         var unit = await db.MedicineUnits.FindAsync([id], cancellationToken);
         if (unit is null) return NotFound();

@@ -52,6 +52,9 @@ public class ActiveIngredientRequest : IValidatableObject
     [Required, StringLength(150, MinimumLength = 2)]
     public string Name { get; set; } = string.Empty;
 
+    [StringLength(150)]
+    public string? StandardName { get; set; }
+
     [StringLength(500)]
     public string? Description { get; set; }
 
@@ -85,7 +88,7 @@ public class MedicineUnitCatalogRequest : IValidatableObject
     }
 }
 
-public record MedicineCategoryDto(int Id, string Name, string? Description, bool IsActive);
-public record ManufacturerDto(int Id, string Name, string? ContactPerson, string? Phone, string? Email, string? Address, bool IsActive);
-public record ActiveIngredientDto(int Id, string Name, string? Description);
-public record MedicineUnitCatalogDto(int Id, string Name, string? Abbreviation, string? Description, bool IsActive);
+public record MedicineCategoryDto(long Id, string Name, string? Description, bool IsActive);
+public record ManufacturerDto(long Id, string Name, string? ContactPerson, string? Phone, string? Email, string? Address, bool IsActive);
+public record ActiveIngredientDto(long Id, string Name, string? StandardName, string? Description);
+public record MedicineUnitCatalogDto(long Id, string Name, string? Abbreviation, string? Description, bool IsActive);

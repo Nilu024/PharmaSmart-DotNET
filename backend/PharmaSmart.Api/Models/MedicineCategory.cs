@@ -2,7 +2,7 @@ namespace PharmaSmart.Api.Models;
 
 public class MedicineCategory
 {
-    public int Id { get; set; }
+    public long Id { get; set; }
     public required string Name { get; set; }
     public string? Description { get; set; }
     public bool IsActive { get; set; } = true;

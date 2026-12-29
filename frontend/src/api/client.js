@@ -2,13 +2,14 @@ export const TOKEN_KEY = 'pharmasmart_token'
 
 export async function api(path, { body, ...options } = {}) {
   const token = localStorage.getItem(TOKEN_KEY)
+  const isFormData = body instanceof FormData
   const res = await fetch(`/api${path}`, {
     ...options,
     headers: {
-      'Content-Type': 'application/json',
+      ...(!isFormData && { 'Content-Type': 'application/json' }),
       ...(token && { Authorization: `Bearer ${token}` })
     },
-    body: body && JSON.stringify(body)
+    body: body && (isFormData ? body : JSON.stringify(body))
   })
   const data = await res.json().catch(() => null)
   if (!res.ok) {

@@ -32,12 +32,47 @@ public class MedicinesController(AppDbContext db) : ControllerBase
         return Ok(medicines.Select(ToDto).ToList());
     }
 
-    [HttpGet("{id:int}")]
-    public async Task<ActionResult<MedicineDto>> GetById(int id, CancellationToken cancellationToken)
+    [HttpGet("{id:long}")]
+    public async Task<ActionResult<MedicineDto>> GetById(long id, CancellationToken cancellationToken)
     {
         var medicine = await GetMedicineQuery().AsNoTracking()
             .FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         return medicine is null ? NotFound() : Ok(ToDto(medicine));
+    }
+
+    [HttpGet("{id:long}/alternatives")]
+    public async Task<IActionResult> GetAlternatives(long id, CancellationToken cancellationToken)
+    {
+        var source = await GetMedicineQuery().AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == id && item.Status == "Active", cancellationToken);
+        if (source is null)
+            return NotFound();
+        if (source.Ingredients.Count == 0)
+            return Ok(Array.Empty<object>());
+
+        var candidates = await GetMedicineQuery().AsNoTracking()
+            .Where(item => item.Id != id && item.Status == "Active" && item.DosageForm == source.DosageForm)
+            .ToListAsync(cancellationToken);
+        var alternatives = candidates
+            .Where(candidate => SameComposition(source, candidate))
+            .OrderBy(candidate => candidate.UnitPrice)
+            .Select(candidate => new
+            {
+                candidate.Id,
+                candidate.Name,
+                candidate.BrandName,
+                candidate.GenericName,
+                candidate.Strength,
+                candidate.DosageForm,
+                candidate.UnitPrice,
+                Ingredients = candidate.Ingredients.Select(item => new
+                {
+                    Name = item.Ingredient.StandardName ?? item.Ingredient.Name,
+                    item.Strength,
+                    item.StrengthUnit
+                })
+            }).ToList();
+        return Ok(alternatives);
     }
 
     [HttpPost]
@@ -79,8 +114,8 @@ public class MedicinesController(AppDbContext db) : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = medicine.Id }, ToDto(created));
     }
 
-    [HttpPut("{id:int}")]
-    public async Task<ActionResult<MedicineDto>> Update(int id, MedicineRequest request, CancellationToken cancellationToken)
+    [HttpPut("{id:long}")]
+    public async Task<ActionResult<MedicineDto>> Update(long id, MedicineRequest request, CancellationToken cancellationToken)
     {
         var medicine = await GetMedicineQuery().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (medicine is null)
@@ -118,13 +153,14 @@ public class MedicinesController(AppDbContext db) : ControllerBase
         return Ok(ToDto(updated));
     }
 
-    [HttpDelete("{id:int}")]
-    public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
+    [HttpDelete("{id:long}")]
+    public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken)
     {
-        var medicine = await GetMedicineQuery().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+        var medicine = await db.Medicines.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (medicine is null)
             return NotFound();
-        db.Medicines.Remove(medicine);
+        medicine.Status = "Inactive";
+        medicine.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         return NoContent();
     }
@@ -155,7 +191,7 @@ public class MedicinesController(AppDbContext db) : ControllerBase
         return ModelState.IsValid;
     }
 
-    private async Task<bool> ValidateUniqueCodes(MedicineRequest request, int? medicineId, CancellationToken cancellationToken)
+    private async Task<bool> ValidateUniqueCodes(MedicineRequest request, long? medicineId, CancellationToken cancellationToken)
     {
         if (!string.IsNullOrWhiteSpace(request.Barcode)
             && await db.Medicines.AnyAsync(item => item.Id != medicineId && item.Barcode == request.Barcode.Trim(), cancellationToken))
@@ -172,13 +208,11 @@ public class MedicinesController(AppDbContext db) : ControllerBase
     {
         medicine.Name = request.Name.Trim();
         medicine.GenericName = NormalizeOptional(request.GenericName);
-        medicine.LegacyCategory = category.Name;
         medicine.BrandName = NormalizeOptional(request.BrandName);
         medicine.CategoryId = category.Id;
         medicine.Category = category;
         medicine.ManufacturerId = manufacturer.Id;
         medicine.Manufacturer = manufacturer;
-        medicine.LegacyManufacturer = manufacturer.Name;
         medicine.Strength = request.Strength.Trim();
         medicine.DosageForm = request.DosageForm.Trim();
         medicine.Schedule = request.Schedule;
@@ -188,6 +222,10 @@ public class MedicinesController(AppDbContext db) : ControllerBase
         medicine.UnitPrice = request.UnitPrice;
         medicine.RequiresPrescription = request.RequiresPrescription;
         medicine.Description = NormalizeOptional(request.Description);
+        medicine.HsnCode = NormalizeOptional(request.HsnCode);
+        medicine.GstRate = request.GstRate;
+        medicine.PackSize = request.PackSize;
+        medicine.Status = "Active";
     }
 
     private static void AddMappings(Medicine medicine, MedicineRequest request)
@@ -216,6 +254,22 @@ public class MedicinesController(AppDbContext db) : ControllerBase
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    private static bool SameComposition(Medicine source, Medicine candidate)
+    {
+        if (source.Ingredients.Count != candidate.Ingredients.Count)
+            return false;
+        static IEnumerable<(string Name, decimal Strength, string Unit)> Composition(Medicine medicine) =>
+            medicine.Ingredients
+                .Select(item => (
+                    (item.Ingredient.StandardName ?? item.Ingredient.Name).Trim().ToUpperInvariant(),
+                    item.Strength,
+                    item.StrengthUnit.Trim().ToUpperInvariant()))
+                .OrderBy(item => item.Item1)
+                .ThenBy(item => item.Strength)
+                .ThenBy(item => item.Item3);
+        return Composition(source).SequenceEqual(Composition(candidate));
+    }
+
     private static MedicineDto ToDto(Medicine medicine) => new(
         medicine.Id,
         medicine.Name,
@@ -234,6 +288,10 @@ public class MedicinesController(AppDbContext db) : ControllerBase
         medicine.UnitPrice,
         medicine.RequiresPrescription,
         medicine.Description,
+        medicine.HsnCode,
+        medicine.GstRate,
+        medicine.PackSize,
+        medicine.Status,
         medicine.Ingredients.OrderBy(item => item.Ingredient.Name)
             .Select(item => new MedicineIngredientDto(item.ActiveIngredientId, item.Ingredient.Name, item.Strength, item.StrengthUnit)).ToList(),
         medicine.Units.OrderBy(item => item.Unit.Name)

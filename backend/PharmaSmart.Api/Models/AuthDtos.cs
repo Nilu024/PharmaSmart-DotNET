@@ -9,6 +9,10 @@ public record RegisterRequest(
 
 public record LoginRequest([Required, EmailAddress] string Email, [Required] string Password);
 
-public record UserDto(int Id, string FullName, string Email, string Role);
+public record ChangePasswordRequest(
+    [Required] string CurrentPassword,
+    [Required, StringLength(100, MinimumLength = 12)] string NewPassword);
+
+public record UserDto(long Id, string FullName, string Email, string Role);
 
 public record AuthResponse(string Token, UserDto User);

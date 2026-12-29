@@ -9,6 +9,7 @@ obj/
 *.db
 *.db-shm
 *.db-wal
+backend/PharmaSmart.Api/App_Data/
 
 # Secrets
 appsettings.Development.json
