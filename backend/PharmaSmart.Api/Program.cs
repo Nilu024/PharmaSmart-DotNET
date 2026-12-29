@@ -41,14 +41,111 @@ builder.Services.AddRateLimiter(o =>
 
 var app = builder.Build();
 
-// Fine for a starter. Switch to EF migrations before you change the schema.
-using (var scope = app.Services.CreateScope())
-    scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
-
+// EnsureCreated does not add tables or columns to an existing SQLite database.
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.EnsureCreated();
+    db.Database.ExecuteSqlRaw("""
+        CREATE TABLE IF NOT EXISTS "Medicines" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_Medicines" PRIMARY KEY AUTOINCREMENT,
+            "Name" TEXT NOT NULL,
+            "GenericName" TEXT NULL,
+            "Category" TEXT NULL,
+            "BrandName" TEXT NULL,
+            "Manufacturer" TEXT NULL,
+            "CategoryId" INTEGER NOT NULL DEFAULT 1,
+            "ManufacturerId" INTEGER NULL,
+            "Strength" TEXT NOT NULL DEFAULT '',
+            "DosageForm" TEXT NOT NULL DEFAULT '',
+            "Schedule" TEXT NOT NULL DEFAULT 'OTC',
+            "Barcode" TEXT NULL,
+            "ProductCode" TEXT NULL,
+            "ReorderLevel" TEXT NOT NULL DEFAULT '0',
+            "UnitPrice" TEXT NOT NULL DEFAULT '0',
+            "RequiresPrescription" INTEGER NOT NULL DEFAULT 0,
+            "Description" TEXT NULL,
+            "CreatedAt" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "UpdatedAt" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS "MedicineCategories" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_MedicineCategories" PRIMARY KEY AUTOINCREMENT,
+            "Name" TEXT NOT NULL,
+            "Description" TEXT NULL,
+            "IsActive" INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS "Manufacturers" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_Manufacturers" PRIMARY KEY AUTOINCREMENT,
+            "Name" TEXT NOT NULL,
+            "ContactPerson" TEXT NULL,
+            "Phone" TEXT NULL,
+            "Email" TEXT NULL,
+            "Address" TEXT NULL,
+            "IsActive" INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS "ActiveIngredients" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_ActiveIngredients" PRIMARY KEY AUTOINCREMENT,
+            "Name" TEXT NOT NULL,
+            "Description" TEXT NULL
+        );
+        CREATE TABLE IF NOT EXISTS "MedicineUnits" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_MedicineUnits" PRIMARY KEY AUTOINCREMENT,
+            "Name" TEXT NOT NULL,
+            "Abbreviation" TEXT NULL,
+            "Description" TEXT NULL,
+            "IsActive" INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS "MedicineIngredients" (
+            "MedicineId" INTEGER NOT NULL,
+            "ActiveIngredientId" INTEGER NOT NULL,
+            "Strength" TEXT NOT NULL,
+            "StrengthUnit" TEXT NOT NULL,
+            CONSTRAINT "PK_MedicineIngredients" PRIMARY KEY ("MedicineId", "ActiveIngredientId"),
+            CONSTRAINT "FK_MedicineIngredients_Medicines_MedicineId" FOREIGN KEY ("MedicineId") REFERENCES "Medicines" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_MedicineIngredients_ActiveIngredients_ActiveIngredientId" FOREIGN KEY ("ActiveIngredientId") REFERENCES "ActiveIngredients" ("Id") ON DELETE RESTRICT
+        );
+        CREATE TABLE IF NOT EXISTS "MedicineUnitMappings" (
+            "MedicineId" INTEGER NOT NULL,
+            "MedicineUnitId" INTEGER NOT NULL,
+            "ConversionFactor" TEXT NOT NULL,
+            "Price" TEXT NOT NULL,
+            "IsBaseUnit" INTEGER NOT NULL,
+            "IsSellable" INTEGER NOT NULL,
+            CONSTRAINT "PK_MedicineUnitMappings" PRIMARY KEY ("MedicineId", "MedicineUnitId"),
+            CONSTRAINT "FK_MedicineUnitMappings_Medicines_MedicineId" FOREIGN KEY ("MedicineId") REFERENCES "Medicines" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_MedicineUnitMappings_MedicineUnits_MedicineUnitId" FOREIGN KEY ("MedicineUnitId") REFERENCES "MedicineUnits" ("Id") ON DELETE RESTRICT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_MedicineCategories_Name" ON "MedicineCategories" ("Name");
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_Manufacturers_Name" ON "Manufacturers" ("Name");
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_ActiveIngredients_Name" ON "ActiveIngredients" ("Name");
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_MedicineUnits_Name" ON "MedicineUnits" ("Name");
+        """);
+
+    EnsureColumn(db, "CategoryId");
+    EnsureColumn(db, "ManufacturerId");
+    EnsureColumn(db, "Schedule");
+    EnsureColumn(db, "Barcode");
+    EnsureColumn(db, "ProductCode");
+    EnsureColumn(db, "ReorderLevel");
+
+    db.Database.ExecuteSqlRaw("""
+        INSERT OR IGNORE INTO "MedicineCategories" ("Name", "Description", "IsActive")
+        VALUES ('Uncategorized', NULL, 1);
+        INSERT OR IGNORE INTO "MedicineCategories" ("Name", "Description", "IsActive")
+        SELECT TRIM("Category"), NULL, 1 FROM "Medicines"
+        WHERE "Category" IS NOT NULL AND TRIM("Category") <> '';
+        INSERT OR IGNORE INTO "Manufacturers" ("Name", "ContactPerson", "Phone", "Email", "Address", "IsActive")
+        SELECT TRIM("Manufacturer"), NULL, NULL, NULL, NULL, 1 FROM "Medicines"
+        WHERE "Manufacturer" IS NOT NULL AND TRIM("Manufacturer") <> '';
+        UPDATE "Medicines" SET "CategoryId" = COALESCE(
+            (SELECT "Id" FROM "MedicineCategories" WHERE "Name" = TRIM("Medicines"."Category") LIMIT 1),
+            (SELECT "Id" FROM "MedicineCategories" WHERE "Name" = 'Uncategorized'));
+        UPDATE "Medicines" SET "ManufacturerId" =
+            (SELECT "Id" FROM "Manufacturers" WHERE "Name" = TRIM("Medicines"."Manufacturer") LIMIT 1)
+        WHERE "Manufacturer" IS NOT NULL AND TRIM("Manufacturer") <> '';
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_Medicines_Barcode" ON "Medicines" ("Barcode");
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_Medicines_ProductCode" ON "Medicines" ("ProductCode");
+        """);
 
     if (app.Environment.IsDevelopment() && !db.Users.Any(u => u.Email == "admin@pharmasmart.local"))
     {
@@ -64,3 +161,47 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();
+
+static void EnsureColumn(AppDbContext db, string columnName)
+{
+    var alterStatement = columnName switch
+    {
+        "CategoryId" => "ALTER TABLE \"Medicines\" ADD COLUMN \"CategoryId\" INTEGER NOT NULL DEFAULT 1;",
+        "ManufacturerId" => "ALTER TABLE \"Medicines\" ADD COLUMN \"ManufacturerId\" INTEGER NULL;",
+        "Schedule" => "ALTER TABLE \"Medicines\" ADD COLUMN \"Schedule\" TEXT NOT NULL DEFAULT 'OTC';",
+        "Barcode" => "ALTER TABLE \"Medicines\" ADD COLUMN \"Barcode\" TEXT NULL;",
+        "ProductCode" => "ALTER TABLE \"Medicines\" ADD COLUMN \"ProductCode\" TEXT NULL;",
+        "ReorderLevel" => "ALTER TABLE \"Medicines\" ADD COLUMN \"ReorderLevel\" TEXT NOT NULL DEFAULT '0';",
+        _ => throw new ArgumentOutOfRangeException(nameof(columnName))
+    };
+    var connection = db.Database.GetDbConnection();
+    var wasOpen = connection.State == System.Data.ConnectionState.Open;
+    if (!wasOpen)
+        connection.Open();
+
+    try
+    {
+        var exists = false;
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "PRAGMA table_info(\"Medicines\");";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+
+        if (!exists)
+            db.Database.ExecuteSqlRaw(alterStatement);
+    }
+    finally
+    {
+        if (!wasOpen)
+            connection.Close();
+    }
+}

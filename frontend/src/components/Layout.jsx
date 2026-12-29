@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 // Add new pages here (and a matching route in App.jsx)
 const links = [
   { to: '/', label: 'Dashboard' },
+  { to: '/medicines', label: 'Medicines' },
   { to: '/profile', label: 'Profile' }
 ]
 
